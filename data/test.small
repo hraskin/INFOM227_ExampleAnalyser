@@ -1,15 +1,15 @@
 function main() {
     x = {1,2,3};
-    b = f(3);
-    v = 8;
-    x[v] = x[0];
+    b = f(x);
+
+    a = 2 * 1;
+    c = 6;
+
+    x[0] = x[a];
+
     return x[b];
 }
 
 function f(x) {
-    if (x == 0) {
-        return 0;
-    } else {
-        return 6;
-    }
+    return 2;
 }

@@ -8,7 +8,6 @@ import be.unamur.info.infom227.small.cfg.{Cfg, ProgramPoint}
 
 import scala.util.{Success, Try}
 
-// TODO: handle function without params, refactor, attention à "x[b] = x[b];" va uniquement match à droite
 /*
 ========================
   DOMAIN
@@ -91,6 +90,7 @@ object IntervalAnalysisAbstractValue:
         IntervalAnalysisAbstractValue.Bottom
       }
       case (IntervalNumber.PosInf, IntervalNumber.NegInf) => IntervalAnalysisAbstractValue.Bottom
+      case (IntervalNumber.NegInf, IntervalNumber.PosInf) => IntervalAnalysisAbstractValue.Unknown
       case (left, right) => IntervalAnalysisAbstractValue.Interval(left, right)
     }
   }
@@ -105,7 +105,7 @@ type ExtendedIntervalAnalysisState = AnalysisState[ExtendedIntervalAnalysisAbstr
 
 class InterproceduralIntervalAnalysis(name: String, cfgs: Map[String, Cfg], analysisState: InterproceduralIntervalAnalysisState) extends ForwardMayAnalyzer[ExtendedIntervalAnalysisAbstractState](cfgs(name)):
   override def entryAbstractState(): ExtendedIntervalAnalysisAbstractState = {
-    val arguments = analysisState.functions.get(name).map(function => function.arguments).getOrElse(List[IntervalAnalysisAbstractValue]())
+    val arguments = analysisState.functions.get(name).flatMap(function => function.arguments).getOrElse(cfgs(name).parameters.map(_ => IntervalAnalysisAbstractValue.Bottom))
     ExtendedAbstractState(AbstractState(cfgs(name).parameters.zip(arguments).toMap))
   }
 
@@ -123,12 +123,31 @@ class InterproceduralIntervalAnalysis(name: String, cfgs: Map[String, Cfg], anal
           case ArithmeticConstant(c) => IntervalAnalysisAbstractValue.constant(IntervalNumber.Integer(c))
         }
         (leftAbstractValue, rightAbstractValue) match {
+          case (IntervalAnalysisAbstractValue.Bottom, _) | (_, IntervalAnalysisAbstractValue.Bottom) =>
+            IntervalAnalysisAbstractValue.Bottom
+
           case (IntervalAnalysisAbstractValue.Interval(leftFrom, leftTo), IntervalAnalysisAbstractValue.Interval(rightFrom, rightTo)) =>
-            (evaluateOperation(leftFrom, operator, rightFrom), evaluateOperation(leftTo, operator, rightTo)) match {
-              case (Some(newFrom), Some(newTo)) => IntervalAnalysisAbstractValue.Interval(newFrom, newTo)
-              case (_, _) => IntervalAnalysisAbstractValue.Unknown
+            operator match {
+              case ArithmeticBinaryOperator.Add | ArithmeticBinaryOperator.Sub =>
+                val (rightForFrom, rightForTo) =
+                  if operator == ArithmeticBinaryOperator.Sub then (rightTo, rightFrom)
+                  else (rightFrom, rightTo)
+                (evaluateOperation(leftFrom, operator, rightForFrom), evaluateOperation(leftTo, operator, rightForTo)) match {
+                  case (Some(newFrom), Some(newTo)) => IntervalAnalysisAbstractValue.interval(newFrom, newTo)
+                  case _ => IntervalAnalysisAbstractValue.Unknown
+                }
+              case ArithmeticBinaryOperator.Mul =>
+                val products = List(
+                  evaluateOperation(leftFrom, operator, rightFrom), evaluateOperation(leftFrom, operator, rightTo),
+                  evaluateOperation(leftTo, operator, rightFrom), evaluateOperation(leftTo, operator, rightTo)
+                ).flatten
+                if products.size == 4 then
+                  IntervalAnalysisAbstractValue.interval(products.reduce(_ min _), products.reduce(_ max _))
+                else IntervalAnalysisAbstractValue.Unknown
+              case _ => IntervalAnalysisAbstractValue.Unknown // division
             }
-          case (_, _) => IntervalAnalysisAbstractValue.Unknown
+
+          case _ => IntervalAnalysisAbstractValue.Unknown
         }
       case _ =>
         IntervalAnalysisAbstractValue.Unknown
@@ -152,6 +171,11 @@ class InterproceduralIntervalAnalysis(name: String, cfgs: Map[String, Cfg], anal
         abstractState
     }
   }
+
+  private def asInterval(value: IntervalAnalysisAbstractValue): IntervalAnalysisAbstractValue =
+    if value == IntervalAnalysisAbstractValue.Unknown then
+      Interval(IntervalNumber.NegInf, IntervalNumber.PosInf)
+    else value
 
   final override def conditionUpdate(abstractState: ExtendedIntervalAnalysisAbstractState, condition: BooleanExpression): Option[ExtendedIntervalAnalysisAbstractState] = {
     condition match {
@@ -199,7 +223,7 @@ class InterproceduralIntervalAnalysis(name: String, cfgs: Map[String, Cfg], anal
 
       // x < y : [-inf, yHigh -1] [xLow +1, +inf]
       case IntegerComparisonOperation(Variable(x), IntegerComparisonOperator.Lt, Variable(y)) =>
-        (abstractState(x), abstractState(y)) match {
+        (asInterval(abstractState(x)), asInterval(abstractState(y))) match {
           case (Interval(xFrom, xTo), Interval(yFrom, yTo)) =>
             val newX = abstractState(x).meet(
               Interval(NegInf, yTo match {
@@ -219,12 +243,12 @@ class InterproceduralIntervalAnalysis(name: String, cfgs: Map[String, Cfg], anal
               case (_, IntervalAnalysisAbstractValue.Bottom) => None
               case _ => Some(abstractState(x -> newX)(y -> newY))
             }
-          case _ => Some(abstractState)
+          case _ => None
         }
 
       // x <= y : [-inf, yHigh] [xHigh, +inf]
       case IntegerComparisonOperation(Variable(x), IntegerComparisonOperator.Lte, Variable(y)) =>
-        (abstractState(x), abstractState(y)) match {
+        (asInterval(abstractState(x)), asInterval(abstractState(y))) match {
           case (Interval(xFrom, xTo), Interval(yFrom, yTo)) =>
             val newX = abstractState(x).meet(Interval(NegInf, yTo))
             val newY = abstractState(y).meet(Interval(xFrom, PosInf))
@@ -234,12 +258,12 @@ class InterproceduralIntervalAnalysis(name: String, cfgs: Map[String, Cfg], anal
               case (_, IntervalAnalysisAbstractValue.Bottom) => None
               case _ => Some(abstractState(x -> newX)(y -> newY))
             }
-          case _ => Some(abstractState)
+          case _ => None
         }
 
       // x > y : [yHigh +1, +inf] [-inf, xHigh -1]
       case IntegerComparisonOperation(Variable(x), IntegerComparisonOperator.Gt, Variable(y)) =>
-        (abstractState(x), abstractState(y)) match {
+        (asInterval(abstractState(x)), asInterval(abstractState(y))) match {
           case (Interval(xFrom, xTo), Interval(yFrom, yTo)) =>
             val newX = abstractState(x).meet(
               Interval(
@@ -265,12 +289,12 @@ class InterproceduralIntervalAnalysis(name: String, cfgs: Map[String, Cfg], anal
               case (_, IntervalAnalysisAbstractValue.Bottom) => None
               case _ => Some(abstractState(x -> newX)(y -> newY))
             }
-          case _ => Some(abstractState)
+          case _ => None
         }
 
       // x >= y : [yLow, +inf] [-inf, xHigh]
       case IntegerComparisonOperation(Variable(x), IntegerComparisonOperator.Gte, Variable(y)) =>
-        (abstractState(x), abstractState(y)) match {
+        (asInterval(abstractState(x)), asInterval(abstractState(y))) match {
           case (Interval(xFrom, xTo), Interval(yFrom, yTo)) =>
             val newX = abstractState(x).meet(Interval(yFrom, PosInf))
             val newY = abstractState(y).meet(Interval(NegInf, xTo))
@@ -280,7 +304,7 @@ class InterproceduralIntervalAnalysis(name: String, cfgs: Map[String, Cfg], anal
               case (_, IntervalAnalysisAbstractValue.Bottom) => None
               case _ => Some(abstractState(x -> newX)(y -> newY))
             }
-          case _ => Some(abstractState)
+          case _ => None
         }
 
       case IntegerComparisonOperation(Variable(x), EqualComparisonOperator.Ne, Variable(y)) =>
@@ -313,7 +337,7 @@ type InterproceduralIntervalAnalysisObserver = AnalysisObserver[ProgramPoint, Ex
 type InterproceduralIntervalAnalysisAbstractState[O] = InterproceduralAbstractState[ExtendedIntervalAnalysisAbstractState, O]
 type InterproceduralIntervalAnalysisState = InterproceduralAnalysisState[IntervalAnalysisAbstractValue]
 
-class InterproceduralIntervalCallGraphAnalysis[O <: InterproceduralIntervalAnalysisObserver](val cfgs: Map[String, Cfg], val observerFactory: (name: String, cfg: Cfg) => Try[O]) extends CallGraphAnalyser[String, List[IntervalAnalysisAbstractValue], Option[IntervalAnalysisAbstractValue], InterproceduralIntervalAnalysisAbstractState[O], InterproceduralIntervalAnalysisState]:
+class InterproceduralIntervalCallGraphAnalysis[O <: InterproceduralIntervalAnalysisObserver](val cfgs: Map[String, Cfg], val observerFactory: (name: String, cfg: Cfg) => Try[O]) extends CallGraphAnalyser[String, Option[List[IntervalAnalysisAbstractValue]], Option[IntervalAnalysisAbstractValue], InterproceduralIntervalAnalysisAbstractState[O], InterproceduralIntervalAnalysisState]:
   override def entryNodes: Set[String] = Set("main")
 
   override def calleeNodes(analysisState: InterproceduralIntervalAnalysisState, node: String): Try[Set[String]] = {
@@ -328,7 +352,7 @@ class InterproceduralIntervalCallGraphAnalysis[O <: InterproceduralIntervalAnaly
 
   override def initialiseAnalysisState(): Try[InterproceduralIntervalAnalysisState] = {
     Success(InterproceduralAnalysisState(
-      cfgs.map((name, cfg) => name -> FunctionState(arguments = cfg.parameters.map(_ => IntervalAnalysisAbstractValue.Bottom)))
+      cfgs.map((name, cfg) => name -> FunctionState[IntervalAnalysisAbstractValue]())
     ))
   }
 
@@ -353,7 +377,7 @@ class InterproceduralIntervalCallGraphAnalysis[O <: InterproceduralIntervalAnaly
       intervalAbstractState.calls.get(name) match {
         case Some(arguments) => name -> FunctionState(
           functionState.abstractState,
-          joinList(functionState.arguments, arguments),
+          joinOptionWith(functionState.arguments, Some(arguments), (l, r) => joinList(l, r)),
           functionState.returnValue,
           functionState.callees
         )
@@ -362,7 +386,7 @@ class InterproceduralIntervalCallGraphAnalysis[O <: InterproceduralIntervalAnaly
     })))
   }
 
-  override def getArguments(analysisState: InterproceduralIntervalAnalysisState, node: String): Try[List[IntervalAnalysisAbstractValue]] = {
+  override def getArguments(analysisState: InterproceduralIntervalAnalysisState, node: String): Try[Option[List[IntervalAnalysisAbstractValue]]] = {
     Success(analysisState.functions(node).arguments)
   }
 
@@ -412,114 +436,77 @@ class IntervalAnalysisInterpreter(cfg: Cfg, stateAt: ProgramPoint => Option[Stri
       case Some(state) =>
         statement match {
           // Assign Statement
+          case AssignStatement(line, _, ArithmeticBinaryOperation(ArrayAccess(Variable(a), Variable(i)), _, ArrayAccess(Variable(b), Variable(j)))) =>
+            val first = checkAccess(abstractState, line, a, Try(state(i)).getOrElse(Unknown), Try(state(a)).getOrElse(Unknown))
+            checkAccess(first, line, b, Try(state(j)).getOrElse(Unknown), Try(state(b)).getOrElse(Unknown))
           case AssignStatement(line, _, ArrayAccess(Variable(a), Variable(i))) =>
             checkAccess(abstractState, line, a, Try(state(i)).getOrElse(Unknown), Try(state(a)).getOrElse(Unknown))
-          case AssignStatement(line, _, ArrayAccess(Variable(a), ArithmeticBinaryOperation(left: (Variable | ArithmeticConstant), operator, right: (Variable | ArithmeticConstant)))) =>
-            val leftAbstractValue = left match {
-              case Variable(y) => Try(state(y)).getOrElse(Unknown)
-              case ArithmeticConstant(c) => IntervalAnalysisAbstractValue.constant(IntervalNumber.Integer(c))
-            }
-            val rightAbstractValue = right match {
-              case Variable(z) => Try(state(z)).getOrElse(Unknown)
-              case ArithmeticConstant(c) => IntervalAnalysisAbstractValue.constant(IntervalNumber.Integer(c))
-            }
-            (leftAbstractValue, rightAbstractValue) match {
-              case (IntervalAnalysisAbstractValue.Interval(leftFrom, leftTo), IntervalAnalysisAbstractValue.Interval(rightFrom, rightTo)) =>
-                (evaluateOperation(leftFrom, operator, rightFrom), evaluateOperation(leftTo, operator, rightTo)) match {
-                  case (Some(newFrom), Some(newTo)) => checkAccess(abstractState, line, a, IntervalAnalysisAbstractValue.Interval(newFrom, newTo), Try(state(a)).getOrElse(Unknown))
-                  case (_, _) => abstractState
-                }
-              case (_, _) => abstractState
-            }
 
           // Arith Assign
           case AssignStatement(line, _, ArithmeticBinaryOperation(_, _, ArrayAccess(Variable(a), Variable(i)))) =>
             checkAccess(abstractState, line, a, Try(state(i)).getOrElse(Unknown), Try(state(a)).getOrElse(Unknown))
           case AssignStatement(line, _, ArithmeticBinaryOperation(ArrayAccess(Variable(a), Variable(i)), _, _)) =>
             checkAccess(abstractState, line, a, Try(state(i)).getOrElse(Unknown), Try(state(a)).getOrElse(Unknown))
+          case AssignStatement(line, _, ArrayAccess(Variable(a), ArithmeticConstant(c))) =>
+            checkAccess(abstractState, line, a, IntervalAnalysisAbstractValue.constant(Integer(c)), Try(state(a)).getOrElse(Unknown))
 
           // Boolean Assign
+          case AssignStatement(line, _, BooleanBinaryOperation(ArrayAccess(Variable(a), Variable(i)), _, ArrayAccess(Variable(b), Variable(j)))) =>
+            val first = checkAccess(abstractState, line, a, Try(state(i)).getOrElse(Unknown), Try(state(a)).getOrElse(Unknown))
+            checkAccess(first, line, b, Try(state(j)).getOrElse(Unknown), Try(state(b)).getOrElse(Unknown))
           case AssignStatement(line, _, BooleanBinaryOperation(_, _, ArrayAccess(Variable(a), Variable(i)))) =>
             checkAccess(abstractState, line, a, Try(state(i)).getOrElse(Unknown), Try(state(a)).getOrElse(Unknown))
           case AssignStatement(line, _, BooleanBinaryOperation(ArrayAccess(Variable(a), Variable(i)), _, _)) =>
             checkAccess(abstractState, line, a, Try(state(i)).getOrElse(Unknown), Try(state(a)).getOrElse(Unknown))
 
           // Array Assign Statement
+          case ArrayAssignStatement(line, a, ArithmeticConstant(c), value) =>
+            val written = checkAccess(abstractState, line, a, IntervalAnalysisAbstractValue.constant(IntervalNumber.Integer(c)), Try(state(a)).getOrElse(Unknown))
+            value match {
+              case ArrayAccess(Variable(b), Variable(j)) =>
+                checkAccess(written, line, b, Try(state(j)).getOrElse(Unknown), Try(state(b)).getOrElse(Unknown))
+              case ArrayAccess(Variable(b), ArithmeticConstant(d)) =>
+                checkAccess(written, line, b, IntervalAnalysisAbstractValue.constant(IntervalNumber.Integer(d)), Try(state(b)).getOrElse(Unknown))
+              case _ => written
+            }
+          case ArrayAssignStatement(line, a, Variable(v), value) =>
+            val written = checkAccess(abstractState, line, a, Try(state(v)).getOrElse(Unknown), Try(state(a)).getOrElse(Unknown))
+            value match {
+              case ArrayAccess(Variable(b), Variable(j)) =>
+                checkAccess(written, line, b, Try(state(j)).getOrElse(Unknown), Try(state(b)).getOrElse(Unknown))
+              case ArrayAccess(Variable(b), ArithmeticConstant(c)) =>
+                checkAccess(written, line, b, IntervalAnalysisAbstractValue.constant(Integer(c)), Try(state(b)).getOrElse(Unknown))
+              case _ => written
+            }
+
           case ArrayAssignStatement(line, _, _, ArrayAccess(Variable(x), Variable(y))) =>
             checkAccess(abstractState, line, x, Try(state(y)).getOrElse(Unknown), Try(state(x)).getOrElse(Unknown))
           case ArrayAssignStatement(line, _, _, ArrayAccess(Variable(x), ArithmeticConstant(c))) =>
             checkAccess(abstractState, line, x, IntervalAnalysisAbstractValue.constant(IntervalNumber.Integer(c)), Try(state(x)).getOrElse(Unknown))
-          case ArrayAssignStatement(line, _, _, ArrayAccess(Variable(x), ArithmeticBinaryOperation(left: (Variable | ArithmeticConstant), operator, right: (Variable | ArithmeticConstant)))) =>
-            val leftAbstractValue = left match {
-              case Variable(y) => Try(state(y)).getOrElse(Unknown)
-              case ArithmeticConstant(c) => IntervalAnalysisAbstractValue.constant(IntervalNumber.Integer(c))
-            }
-            val rightAbstractValue = right match {
-              case Variable(z) => Try(state(z)).getOrElse(Unknown)
-              case ArithmeticConstant(c) => IntervalAnalysisAbstractValue.constant(IntervalNumber.Integer(c))
-            }
-            (leftAbstractValue, rightAbstractValue) match {
-              case (IntervalAnalysisAbstractValue.Interval(leftFrom, leftTo), IntervalAnalysisAbstractValue.Interval(rightFrom, rightTo)) =>
-                (evaluateOperation(leftFrom, operator, rightFrom), evaluateOperation(leftTo, operator, rightTo)) match {
-                  case (Some(newFrom), Some(newTo)) => checkAccess(abstractState, line, x, IntervalAnalysisAbstractValue.Interval(newFrom, newTo), Try(state(x)).getOrElse(Unknown))
-                  case (_, _) => abstractState
-                }
-              case (_, _) => abstractState
-            }
-          case ArrayAssignStatement(line, a, ArithmeticConstant(c), _) =>
-            checkAccess(abstractState, line, a, IntervalAnalysisAbstractValue.constant(IntervalNumber.Integer(c)), Try(state(a)).getOrElse(Unknown))
-          case ArrayAssignStatement(line, a, Variable(v), _) =>
-            checkAccess(abstractState, line, a, Try(state(v)).getOrElse(Unknown), Try(state(a)).getOrElse(Unknown))
           case ArrayAssignStatement(line, _, ArrayAccess(Variable(x), Variable(y)), _) =>
             checkAccess(abstractState, line, x, Try(state(y)).getOrElse(Unknown), Try(state(x)).getOrElse(Unknown))
           case ArrayAssignStatement(line, _, ArrayAccess(Variable(x), ArithmeticConstant(c)), _) =>
             checkAccess(abstractState, line, x, IntervalAnalysisAbstractValue.constant(IntervalNumber.Integer(c)), Try(state(x)).getOrElse(Unknown))
-          case ArrayAssignStatement(line, _, ArrayAccess(Variable(x), ArithmeticBinaryOperation(left: (Variable | ArithmeticConstant), operator, right: (Variable | ArithmeticConstant))), _) =>
-            val leftAbstractValue = left match {
-              case Variable(y) => Try(state(y)).getOrElse(Unknown)
-              case ArithmeticConstant(c) => IntervalAnalysisAbstractValue.constant(IntervalNumber.Integer(c))
-            }
-            val rightAbstractValue = right match {
-              case Variable(z) => Try(state(z)).getOrElse(Unknown)
-              case ArithmeticConstant(c) => IntervalAnalysisAbstractValue.constant(IntervalNumber.Integer(c))
-            }
-            (leftAbstractValue, rightAbstractValue) match {
-              case (IntervalAnalysisAbstractValue.Interval(leftFrom, leftTo), IntervalAnalysisAbstractValue.Interval(rightFrom, rightTo)) =>
-                (evaluateOperation(leftFrom, operator, rightFrom), evaluateOperation(leftTo, operator, rightTo)) match {
-                  case (Some(newFrom), Some(newTo)) => checkAccess(abstractState, line, x, IntervalAnalysisAbstractValue.Interval(newFrom, newTo), Try(state(x)).getOrElse(Unknown))
-                  case (_, _) => abstractState
-                }
-              case (_, _) => abstractState
-            }
-
+            
           // Return Statement
+          case ReturnStatement(line, ArrayAccess(Variable(a), ArithmeticConstant(c))) =>
+            checkAccess(abstractState, line, a, IntervalAnalysisAbstractValue.constant(Integer(c)), Try(state(a)).getOrElse(Unknown))
           case ReturnStatement(line, ArrayAccess(Variable(a), Variable(i))) =>
             checkAccess(abstractState, line, a, Try(state(i)).getOrElse(Unknown), Try(state(a)).getOrElse(Unknown))
+          case ReturnStatement(line, ArithmeticBinaryOperation(ArrayAccess(Variable(a), Variable(i)), _, ArrayAccess(Variable(b), Variable(j)))) =>
+            val first = checkAccess(abstractState, line, a, Try(state(i)).getOrElse(Unknown), Try(state(a)).getOrElse(Unknown))
+            checkAccess(first, line, b, Try(state(j)).getOrElse(Unknown), Try(state(b)).getOrElse(Unknown))
           case ReturnStatement(line, ArithmeticBinaryOperation(_, _, ArrayAccess(Variable(a), Variable(i)))) =>
             checkAccess(abstractState, line, a, Try(state(i)).getOrElse(Unknown), Try(state(a)).getOrElse(Unknown))
           case ReturnStatement(line, ArithmeticBinaryOperation(ArrayAccess(Variable(a), Variable(i)), _, _)) =>
             checkAccess(abstractState, line, a, Try(state(i)).getOrElse(Unknown), Try(state(a)).getOrElse(Unknown))
+          case ReturnStatement(line, BooleanBinaryOperation(ArrayAccess(Variable(a), Variable(i)), _, ArrayAccess(Variable(b), Variable(j)))) =>
+            val first = checkAccess(abstractState, line, a, Try(state(i)).getOrElse(Unknown), Try(state(a)).getOrElse(Unknown))
+            checkAccess(first, line, b, Try(state(j)).getOrElse(Unknown), Try(state(b)).getOrElse(Unknown))
           case ReturnStatement(line, BooleanBinaryOperation(_, _, ArrayAccess(Variable(a), Variable(i)))) =>
             checkAccess(abstractState, line, a, Try(state(i)).getOrElse(Unknown), Try(state(a)).getOrElse(Unknown))
           case ReturnStatement(line, BooleanBinaryOperation(ArrayAccess(Variable(a), Variable(i)), _, _)) =>
             checkAccess(abstractState, line, a, Try(state(i)).getOrElse(Unknown), Try(state(a)).getOrElse(Unknown))
-          case ReturnStatement(line, ArrayAccess(Variable(a), ArithmeticBinaryOperation(left: (Variable | ArithmeticConstant), operator, right: (Variable | ArithmeticConstant)))) =>
-            val leftAbstractValue = left match {
-              case Variable(y) => Try(state(y)).getOrElse(Unknown)
-              case ArithmeticConstant(c) => IntervalAnalysisAbstractValue.constant(IntervalNumber.Integer(c))
-            }
-            val rightAbstractValue = right match {
-              case Variable(z) => Try(state(z)).getOrElse(Unknown)
-              case ArithmeticConstant(c) => IntervalAnalysisAbstractValue.constant(IntervalNumber.Integer(c))
-            }
-            (leftAbstractValue, rightAbstractValue) match {
-              case (IntervalAnalysisAbstractValue.Interval(leftFrom, leftTo), IntervalAnalysisAbstractValue.Interval(rightFrom, rightTo)) =>
-                (evaluateOperation(leftFrom, operator, rightFrom), evaluateOperation(leftTo, operator, rightTo)) match {
-                  case (Some(newFrom), Some(newTo)) => checkAccess(abstractState, line, a, IntervalAnalysisAbstractValue.Interval(newFrom, newTo), Try(state(a)).getOrElse(Unknown))
-                  case (_, _) => abstractState
-                }
-              case (_, _) => abstractState
-            }
           case _ => abstractState
         }
       case None => abstractState
@@ -540,13 +527,8 @@ def evaluateOperation(left: IntervalNumber, operator: ArithmeticBinaryOperator, 
     case (IntervalNumber.Integer(leftVal), ArithmeticBinaryOperator.Add, IntervalNumber.Integer(rightVal)) => Some(IntervalNumber.Integer(leftVal + rightVal))
     case (IntervalNumber.Integer(leftVal), ArithmeticBinaryOperator.Sub, IntervalNumber.Integer(rightVal)) => Some(IntervalNumber.Integer(leftVal - rightVal))
     case (IntervalNumber.Integer(leftVal), ArithmeticBinaryOperator.Mul, IntervalNumber.Integer(rightVal)) => Some(IntervalNumber.Integer(leftVal * rightVal))
-    case (IntervalNumber.Integer(leftVal), ArithmeticBinaryOperator.Div, IntervalNumber.Integer(rightVal)) => if (rightVal == 0) {
-      None
-    } else {
-      Some(IntervalNumber.Integer(leftVal / rightVal))
-    }
     case (IntervalNumber.PosInf, ArithmeticBinaryOperator.Add | ArithmeticBinaryOperator.Sub, IntervalNumber.Integer(_)) => Some(IntervalNumber.PosInf)
-    case (IntervalNumber.PosInf, ArithmeticBinaryOperator.Mul | ArithmeticBinaryOperator.Div, IntervalNumber.Integer(c)) => if (c > 0) {
+    case (IntervalNumber.PosInf, ArithmeticBinaryOperator.Mul, IntervalNumber.Integer(c)) => if (c > 0) {
       Some(IntervalNumber.PosInf)
     } else if (c < 0) {
       Some(IntervalNumber.NegInf)
@@ -562,11 +544,10 @@ def evaluateOperation(left: IntervalNumber, operator: ArithmeticBinaryOperator, 
     } else {
       None
     }
-    case (IntervalNumber.Integer(c), ArithmeticBinaryOperator.Div, IntervalNumber.PosInf) => Some(IntervalNumber.Integer(0))
     case (IntervalNumber.PosInf, ArithmeticBinaryOperator.Add, IntervalNumber.PosInf) => Some(IntervalNumber.PosInf)
     case (IntervalNumber.PosInf, ArithmeticBinaryOperator.Sub, IntervalNumber.NegInf) => Some(IntervalNumber.PosInf)
     case (IntervalNumber.NegInf, ArithmeticBinaryOperator.Add | ArithmeticBinaryOperator.Sub, IntervalNumber.Integer(_)) => Some(IntervalNumber.NegInf)
-    case (IntervalNumber.NegInf, ArithmeticBinaryOperator.Mul | ArithmeticBinaryOperator.Div, IntervalNumber.Integer(c)) => if (c > 0) {
+    case (IntervalNumber.NegInf, ArithmeticBinaryOperator.Mul, IntervalNumber.Integer(c)) => if (c > 0) {
       Some(IntervalNumber.NegInf)
     } else if (c < 0) {
       Some(IntervalNumber.PosInf)
@@ -582,7 +563,6 @@ def evaluateOperation(left: IntervalNumber, operator: ArithmeticBinaryOperator, 
     } else {
       None
     }
-    case (IntervalNumber.Integer(c), ArithmeticBinaryOperator.Div, IntervalNumber.NegInf) => Some(IntervalNumber.Integer(0))
     case (IntervalNumber.NegInf, ArithmeticBinaryOperator.Add, IntervalNumber.NegInf) => Some(IntervalNumber.NegInf)
     case (IntervalNumber.NegInf, ArithmeticBinaryOperator.Sub, IntervalNumber.PosInf) => Some(IntervalNumber.NegInf)
     case _ => None

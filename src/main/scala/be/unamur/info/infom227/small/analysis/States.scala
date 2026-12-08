@@ -21,22 +21,30 @@ def meetMap[K, V](left: Map[K, V], right: Map[K, V], f: (V, V) => V): Map[K, V] 
   }.toMap
 }
 
-def joinOption[T <: Lattice[T]](left: Option[T], right: Option[T]): Option[T] = {
+def joinOptionWith[T](left: Option[T], right: Option[T], f: (T, T) => T): Option[T] = {
   (left, right) match {
-    case (Some(l), Some(r)) => Some(l.join(r))
+    case (Some(l), Some(r)) => Some(f(l, r))
     case (Some(l), None) => Some(l)
     case (None, Some(r)) => Some(r)
     case (None, None) => None
   }
 }
 
-def meetOption[T <: Lattice[T]](left: Option[T], right: Option[T]): Option[T] = {
+def joinOption[T <: Lattice[T]](left: Option[T], right: Option[T]): Option[T] = {
+  joinOptionWith(left, right, (l, r) => l.join(r))
+}
+
+def meetOptionWith[T](left: Option[T], right: Option[T], f: (T, T) => T): Option[T] = {
   (left, right) match {
-    case (Some(l), Some(r)) => Some(l.meet(r))
-    case (Some(l), None) => Some(l)
-    case (None, Some(r)) => Some(r)
+    case (Some(l), Some(r)) => Some(f(l, r))
+    case (Some(l), None) => None
+    case (None, Some(r)) => None
     case (None, None) => None
   }
+}
+
+def meetOption[T <: Lattice[T]](left: Option[T], right: Option[T]): Option[T] = {
+  meetOptionWith(left, right, (l, r) => l.meet(r))
 }
 
 def joinList[T <: Lattice[T]](left: List[T], right: List[T]): List[T] = {
@@ -96,10 +104,10 @@ class AbstractState[T <: Lattice[T]](val variables: Map[String, T] = Map()) exte
   }
 
 class ExtendedAbstractState[T <: Lattice[T]](
-  val state: AbstractState[T],
-  val calls: Map[String, List[T]] = Map.empty[String, List[T]],
-  val returnValue: Option[T] = None
-) extends Lattice[ExtendedAbstractState[T]], State[T]:
+                                              val state: AbstractState[T],
+                                              val calls: Map[String, List[T]] = Map.empty[String, List[T]],
+                                              val returnValue: Option[T] = None
+                                            ) extends Lattice[ExtendedAbstractState[T]], State[T]:
   def variables: Map[String, T] = state.variables
 
   def apply(variable: String): T = {
@@ -159,9 +167,9 @@ class ExtendedAbstractState[T <: Lattice[T]](
   }
 
 class IterationAbstractState[T <: Lattice[T]](
-  val state: AbstractState[T],
-  val iterations: Map[ProgramPoint, Int] = Map()
-) extends Lattice[IterationAbstractState[T]], State[T]:
+                                               val state: AbstractState[T],
+                                               val iterations: Map[ProgramPoint, Int] = Map()
+                                             ) extends Lattice[IterationAbstractState[T]], State[T]:
   def variables: Map[String, T] = state.variables
 
   def apply(variable: String): T = {
@@ -214,21 +222,21 @@ class IterationAbstractState[T <: Lattice[T]](
 class AnalysisState[S](val abstractStates: mutable.Map[ProgramPoint, S] = mutable.Map.empty[ProgramPoint, S])
 
 case class InterproceduralAbstractState[S, O](
-  name: String,
-  abstractState: S,
-  observer: O
-) extends ObservableAbstractState[O]
+                                               name: String,
+                                               abstractState: S,
+                                               observer: O
+                                             ) extends ObservableAbstractState[O]
 
 case class FunctionState[T <: Lattice[T]](
-  abstractState: AbstractState[T] = AbstractState[T](),
-  arguments: List[T] = List.empty[T],
-  returnValue: Option[T] = None,
-  callees: Set[String] = Set.empty
-) extends Lattice[FunctionState[T]]:
+                                           abstractState: AbstractState[T] = AbstractState[T](),
+                                           arguments: Option[List[T]] = None,
+                                           returnValue: Option[T] = None,
+                                           callees: Set[String] = Set.empty
+                                         ) extends Lattice[FunctionState[T]]:
   override def join(other: FunctionState[T]): FunctionState[T] = {
     FunctionState(
       abstractState.join(other.abstractState),
-      joinList(arguments, other.arguments),
+      joinOptionWith(arguments, other.arguments, joinList),
       joinOption(returnValue, other.returnValue),
       callees.union(other.callees)
     )
@@ -237,7 +245,7 @@ case class FunctionState[T <: Lattice[T]](
   override def meet(other: FunctionState[T]): FunctionState[T] = {
     FunctionState(
       abstractState.meet(other.abstractState),
-      meetList(arguments, other.arguments),
+      meetOptionWith(arguments, other.arguments, meetList),
       meetOption(returnValue, other.returnValue),
       callees.intersect(other.callees)
     )

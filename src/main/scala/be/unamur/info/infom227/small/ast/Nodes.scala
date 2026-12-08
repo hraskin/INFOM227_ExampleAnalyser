@@ -117,7 +117,7 @@ def negateBooleanOperand(operand: BooleanOperand): BooleanOperand = {
 }
 
 // Array
-case class ArrayAccess(variable: Variable, index: ArithmeticExpression) extends ArithmeticExpression, BooleanExpression {
+case class ArrayAccess(variable: Variable, index: ArithmeticOperand) extends ArithmeticExpression, BooleanExpression {
   override def negate: BooleanNegOperation = BooleanNegOperation(ArrayAccess(variable, index))
 }
 

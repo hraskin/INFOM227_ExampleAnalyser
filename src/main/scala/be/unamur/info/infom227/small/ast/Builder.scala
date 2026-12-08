@@ -196,8 +196,8 @@ private object Builder extends SmallGrammarBaseVisitor[VisitorType] {
   }
 
   override def visitArrayAccess(ctx: SmallGrammarParser.ArrayAccessContext): ArrayAccess = {
-    if (ctx.IDENTIFIER != null && ctx.arithExpr != null) {
-      ArrayAccess(Variable(ctx.IDENTIFIER.getText), visitArithExpr(ctx.arithExpr))
+    if (ctx.IDENTIFIER != null && ctx.noprnd() != null) {
+      ArrayAccess(Variable(ctx.IDENTIFIER.getText), visitNoprnd(ctx.noprnd()))
     } else {
       throw new AssertionError(s"Unsupported array access : ${ctx.getText}")
     }

@@ -131,7 +131,7 @@ noprnd: IDENTIFIER | NUM | arrayAccess;
 boprnd: IDENTIFIER | TRUE | FALSE | arrayAccess;
 
 // Array
-arrayAccess: IDENTIFIER LBRACKET arithExpr  RBRACKET;
+arrayAccess: IDENTIFIER LBRACKET noprnd  RBRACKET;
 
 arrayLit: LBRACE (expr (COMMA expr)*)? RBRACE;
 
