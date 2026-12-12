@@ -86,9 +86,9 @@ private object Builder extends SmallGrammarBaseVisitor[VisitorType] {
 
   override def visitArrayAssignStmt(ctx: SmallGrammarParser.ArrayAssignStmtContext): ArrayAssignStatement = {
     if (ctx.expr != null) {
-      ArrayAssignStatement(ctx.start.getLine, ctx.IDENTIFIER.getText, visitArithExpr(ctx.arithExpr), visitExpr(ctx.expr))
+      ArrayAssignStatement(ctx.start.getLine, ctx.IDENTIFIER.getText, visitNoprnd(ctx.noprnd()), visitExpr(ctx.expr))
     } else if (ctx.funcCall != null) {
-      ArrayAssignStatement(ctx.start.getLine, ctx.IDENTIFIER.getText, visitArithExpr(ctx.arithExpr), visitFuncCall(ctx.funcCall))
+      ArrayAssignStatement(ctx.start.getLine, ctx.IDENTIFIER.getText, visitNoprnd(ctx.noprnd()), visitFuncCall(ctx.funcCall))
     } else {
       throw new AssertionError(s"Unsupported array assignment statement : ${ctx.getText}")
     }
