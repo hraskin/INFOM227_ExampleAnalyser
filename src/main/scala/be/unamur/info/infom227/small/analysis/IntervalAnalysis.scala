@@ -71,7 +71,7 @@ enum IntervalAnalysisAbstractValue extends Lattice[IntervalAnalysisAbstractValue
 
   override def toString: String = {
     this match {
-      case IntervalAnalysisAbstractValue.Unknown => "U"
+      case IntervalAnalysisAbstractValue.Unknown => "[-∞, +∞]"
       case IntervalAnalysisAbstractValue.Interval(from: IntervalNumber, to: IntervalNumber) => s"[$from, $to]"
       case IntervalAnalysisAbstractValue.Bottom => "⊥"
     }

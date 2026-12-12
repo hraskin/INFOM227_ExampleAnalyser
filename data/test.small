@@ -1,15 +1,18 @@
 function main() {
-    x = {1,2,3};
-    b = f(x);
+    x = {0,1,2};
+    a = x[2];
 
-    a = 2 * 1;
-    c = 6;
+    index = getIndex(a);
 
-    x[0] = x[a];
+    x[index] = 3;
 
-    return x[b];
+    return x[10];
 }
 
-function f(x) {
-    return 2;
+function getIndex(a) {
+    if (a > 0) {
+        return 0;
+    } else {
+        return 6;
+    }
 }
