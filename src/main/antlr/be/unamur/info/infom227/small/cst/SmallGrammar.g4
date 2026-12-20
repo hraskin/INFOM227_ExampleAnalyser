@@ -97,7 +97,7 @@ body: LBRACE stmt* RBRACE;
 
 stmt: assignStmt | arrayAssignStmt | ifStmt | whileStmt | returnStmt;
 
-// arrayList uniquement à l'assignation
+// arrayList only at the variable assignment level
 assignStmt: IDENTIFIER ASSIGN (expr | funcCall | arrayLit) SEMICOLON;
 
 arrayAssignStmt: IDENTIFIER LBRACKET noprnd RBRACKET ASSIGN (expr | funcCall) SEMICOLON;
