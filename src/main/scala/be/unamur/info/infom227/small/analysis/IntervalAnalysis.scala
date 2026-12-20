@@ -8,6 +8,8 @@ import be.unamur.info.infom227.small.cfg.{Cfg, ProgramPoint}
 
 import scala.util.{Success, Try}
 
+// Interprocedural Analysis for array accesses out-of-bound error (Project 1).
+
 /*
 ========================
   DOMAIN
@@ -97,7 +99,7 @@ object IntervalAnalysisAbstractValue:
 
 /*
 ========================
-  INTERPROCEDURAL
+  FIRST PASS ANALYSIS: INTERPROCEDURAL
 ========================
  */
 type ExtendedIntervalAnalysisAbstractState = ExtendedAbstractState[IntervalAnalysisAbstractValue]
@@ -185,7 +187,7 @@ class InterproceduralIntervalAnalysis(name: String, cfgs: Map[String, Cfg], anal
         None
       case IntegerComparisonOperation(Variable(x), EqualComparisonOperator.Eq, ArithmeticConstant(c)) =>
         abstractState(x).meet(IntervalAnalysisAbstractValue.constant(Integer(c))) match {
-          case IntervalAnalysisAbstractValue.Bottom => None // Condition non satisfaite, on ignore
+          case IntervalAnalysisAbstractValue.Bottom => None // Condition not satisfy, ignored
           case value => Some(abstractState(x -> value))
         }
       case IntegerComparisonOperation(ArithmeticConstant(c), EqualComparisonOperator.Eq, Variable(x)) =>
@@ -396,7 +398,7 @@ class InterproceduralIntervalCallGraphAnalysis[O <: InterproceduralIntervalAnaly
 
 /*
 ========================
-  SECOND PASS ANALYSIS
+  SECOND PASS ANALYSIS: CHECK ACCESSES
 ========================
  */
 enum DiagnosticType:
